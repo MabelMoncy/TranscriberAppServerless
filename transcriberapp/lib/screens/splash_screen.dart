@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../services/api_key_manager.dart';
 import 'onboarding_screen.dart';
 import 'audio_transcriber_page.dart';

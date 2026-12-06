@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'screens/splash_screen.dart';
 import 'services/theme_service.dart';
@@ -85,9 +85,11 @@ class MyApp extends StatelessWidget {
       shadowColor: shadow,
 
       // Define Global Text Colors explicitly
-      textTheme: GoogleFonts.poppinsTextTheme(
-        baseTheme.textTheme,
-      ).apply(bodyColor: text, displayColor: text),
+      textTheme: baseTheme.textTheme.apply(
+        fontFamily: GoogleFonts.poppins().fontFamily,
+        bodyColor: text,
+        displayColor: text,
+      ),
 
       appBarTheme: AppBarTheme(
         backgroundColor: Colors.transparent,

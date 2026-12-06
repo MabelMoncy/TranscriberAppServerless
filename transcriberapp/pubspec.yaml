@@ -2,7 +2,7 @@
 name: transcriberapp
 description: "A serverless AI Audio transcriber."
 publish_to: 'none'
-version: 3.0.1
+version: 3.0.2+2
 
 environment:
   sdk: ^3.11.0
@@ -10,6 +10,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  material_ui: ^1.1.0
 
   # --- Serverless AI & Storage ---
   google_generative_ai: ^0.4.7
@@ -29,14 +30,9 @@ dependencies:
   path: ^1.9.1
   http: ^1.6.0
   mime: ^2.1.0
-  http_parser: ^4.1.2
-  flutter_dotenv: ^6.0.1
-  rename: ^3.1.0
   intl: ^0.20.3
   audioplayers: ^6.8.1
   share_plus: ^13.3.1
-  video_player: ^2.14.1
-  chewie: ^1.17.4
   google_fonts: ^8.2.1
   external_app_launcher: ^4.0.4
 

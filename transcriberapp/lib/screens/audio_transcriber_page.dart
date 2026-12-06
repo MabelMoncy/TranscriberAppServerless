@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mime/mime.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -9,6 +9,7 @@ import 'package:record/record.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/app_state.dart';
+import '../services/api_key_manager.dart';
 import '../services/gemini_service.dart';
 import '../services/theme_service.dart';
 import '../widgets/initial_view.dart';
@@ -17,6 +18,7 @@ import '../widgets/success_view.dart';
 import '../widgets/error_view.dart';
 import '../widgets/recording_view.dart';
 import 'history_page.dart';
+import 'onboarding_screen.dart';
 import '../models/transcription_record.dart';
 import '../services/database_service.dart';
 import '../services/network_helper.dart';
@@ -30,6 +32,7 @@ class AudioTranscriberPage extends StatefulWidget {
 
 class _AudioTranscriberPageState extends State<AudioTranscriberPage> {
   final GeminiService _geminiService = GeminiService();
+  final ApiKeyManager _keyManager = ApiKeyManager();
   final AudioRecorder _audioRecorder = AudioRecorder();
 
   AppState _appState = AppState.initial;
@@ -43,6 +46,7 @@ class _AudioTranscriberPageState extends State<AudioTranscriberPage> {
   String? _recordingPath;
   Timer? _recordingTimer;
   int _recordingDuration = 0;
+  StreamSubscription<List<SharedMediaFile>>? _mediaStreamSub;
 
   @override
   void initState() {
@@ -51,7 +55,7 @@ class _AudioTranscriberPageState extends State<AudioTranscriberPage> {
   }
 
   void _initSharingListener() {
-    ReceiveSharingIntent.instance.getMediaStream().listen((
+    _mediaStreamSub = ReceiveSharingIntent.instance.getMediaStream().listen((
       List<SharedMediaFile> value,
     ) {
       if (value.isNotEmpty) _processFiles(value);
@@ -87,7 +91,10 @@ class _AudioTranscriberPageState extends State<AudioTranscriberPage> {
   }
 
   // --- PROCESSING LOGIC ---
-  Future<void> _processFiles(List<SharedMediaFile> files) async {
+  Future<void> _processFiles(
+    List<SharedMediaFile> files, {
+    bool deleteSourceAfterSave = false,
+  }) async {
     final audioFiles = files.where((f) => _isAudioFile(f.path)).toList();
 
     if (audioFiles.isEmpty) {
@@ -120,6 +127,11 @@ class _AudioTranscriberPageState extends State<AudioTranscriberPage> {
         // 2. Save Permanently
         final safeName = "${DateTime.now().millisecondsSinceEpoch}_$fileName";
         final permanentPath = await _saveAudioPermanently(file, safeName);
+
+        // Clean up temporary live-recording cache file once safely copied
+        if (deleteSourceAfterSave && await file.exists()) {
+          await file.delete();
+        }
 
         // 3. Create Record
         final record = TranscriptionRecord(
@@ -177,8 +189,8 @@ class _AudioTranscriberPageState extends State<AudioTranscriberPage> {
       await _audioRecorder.start(
         const RecordConfig(
           encoder: AudioEncoder.aacLc,
-          bitRate: 128000,
-          sampleRate: 44100,
+          bitRate: 48000,
+          sampleRate: 24000,
         ),
         path: _recordingPath!,
       );
@@ -202,7 +214,9 @@ class _AudioTranscriberPageState extends State<AudioTranscriberPage> {
     final path = await _audioRecorder.stop();
 
     if (path != null) {
-      _processFiles([SharedMediaFile(path: path, type: SharedMediaType.file)]);
+      _processFiles([
+        SharedMediaFile(path: path, type: SharedMediaType.file),
+      ], deleteSourceAfterSave: true);
     }
   }
 
@@ -223,23 +237,91 @@ class _AudioTranscriberPageState extends State<AudioTranscriberPage> {
 
   @override
   void dispose() {
+    _mediaStreamSub?.cancel();
     _recordingTimer?.cancel();
     _audioRecorder.dispose();
     super.dispose();
   }
 
+  Future<void> _showUpdateApiKeyDialog() async {
+    final updated = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => _UpdateApiKeyDialog(keyManager: _keyManager),
+    );
+
+    if (updated == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('API Key updated successfully')),
+      );
+    }
+  }
+
+  Future<void> _confirmResetApiKey() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Reset API Key?'),
+        content: const Text(
+          'This removes your saved Gemini API Key from secure storage and returns to setup. Your saved transcriptions stay intact.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+            child: const Text('Reset', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await _keyManager.deleteKey();
+      if (!mounted) return;
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (context) => const OnboardingScreen()),
+        (route) => false,
+      );
+    }
+  }
+
+  void _showPrivacyInfoDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Data & Privacy'),
+        content: const Text(
+          '• Serverless BYOK: Your API key is encrypted on-device using Android Keystore.\n'
+          '• Audio Processing: Audio you record or share is sent directly from your device to Google Gemini API for transcription.\n'
+          '• Local History: Copies of transcribed audio and text are stored privately on your phone until you delete them.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: AppBar(
-        title: Text(
+        title: const Text(
           'Audio Transcriber',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           // Override the global 22px AppBar title to fit on OPPO A31's
           // 720px screen alongside two action icons without truncating.
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 17,
             fontWeight: FontWeight.w700,
             letterSpacing: 0.2,
@@ -249,19 +331,6 @@ class _AudioTranscriberPageState extends State<AudioTranscriberPage> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         actions: [
-          // Theme Toggle
-          IconButton(
-            icon: Icon(
-              Theme.of(context).brightness == Brightness.dark
-                  ? Icons.light_mode_rounded
-                  : Icons.dark_mode_rounded,
-              color: Theme.of(context).iconTheme.color,
-            ),
-            onPressed: () {
-              ThemeService.instance.toggleTheme();
-            },
-          ),
-
           IconButton(
             icon: Icon(
               Icons.history_rounded,
@@ -271,6 +340,75 @@ class _AudioTranscriberPageState extends State<AudioTranscriberPage> {
               context,
               MaterialPageRoute(builder: (context) => const HistoryPage()),
             ),
+          ),
+          PopupMenuButton<String>(
+            icon: Icon(
+              Icons.more_vert_rounded,
+              color: Theme.of(context).iconTheme.color,
+            ),
+            onSelected: (value) {
+              switch (value) {
+                case 'theme':
+                  ThemeService.instance.toggleTheme();
+                case 'update_key':
+                  _showUpdateApiKeyDialog();
+                case 'reset_key':
+                  _confirmResetApiKey();
+                case 'privacy':
+                  _showPrivacyInfoDialog();
+              }
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'theme',
+                child: Row(
+                  children: [
+                    Icon(
+                      isDark
+                          ? Icons.light_mode_rounded
+                          : Icons.dark_mode_rounded,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 12),
+                    Text(isDark ? 'Light Mode' : 'Dark Mode'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'update_key',
+                child: Row(
+                  children: [
+                    Icon(Icons.vpn_key_outlined, size: 20),
+                    SizedBox(width: 12),
+                    Text('Update API Key'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'reset_key',
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.delete_outline_rounded,
+                      size: 20,
+                      color: Colors.redAccent,
+                    ),
+                    SizedBox(width: 12),
+                    Text('Reset API Key'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'privacy',
+                child: Row(
+                  children: [
+                    Icon(Icons.privacy_tip_outlined, size: 20),
+                    SizedBox(width: 12),
+                    Text('Data & Privacy'),
+                  ],
+                ),
+              ),
+            ],
           ),
           const SizedBox(width: 8),
         ],
@@ -314,5 +452,73 @@ class _AudioTranscriberPageState extends State<AudioTranscriberPage> {
       default:
         return Container();
     }
+  }
+}
+
+class _UpdateApiKeyDialog extends StatefulWidget {
+  final ApiKeyManager keyManager;
+  const _UpdateApiKeyDialog({required this.keyManager});
+
+  @override
+  State<_UpdateApiKeyDialog> createState() => _UpdateApiKeyDialogState();
+}
+
+class _UpdateApiKeyDialogState extends State<_UpdateApiKeyDialog> {
+  final TextEditingController _controller = TextEditingController();
+  String? _errorText;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final newKey = _controller.text.trim();
+    if (newKey.length < 10) {
+      setState(() => _errorText = 'Please enter a valid Gemini API Key');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _errorText = null;
+    });
+    await widget.keyManager.saveApiKey(newKey);
+    if (mounted) {
+      Navigator.pop(context, true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Update Gemini API Key'),
+      content: TextField(
+        controller: _controller,
+        obscureText: true,
+        decoration: InputDecoration(
+          labelText: 'New Gemini API Key',
+          hintText: 'Paste your Gemini API key',
+          errorText: _errorText,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: _saving ? null : _save,
+          child: _saving
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Save'),
+        ),
+      ],
+    );
   }
 }
