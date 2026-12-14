@@ -10,7 +10,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  material_ui: ^1.1.0
+  material_ui: ^1.13.0
 
   # --- Serverless AI & Storage ---
   google_generative_ai: ^0.4.7
@@ -28,7 +28,7 @@ dependencies:
   record: ^6.2.1
   sqflite: ^2.4.5
   path: ^1.9.1
-  http: ^1.6.0
+  http: ^1.7.0
   mime: ^2.1.0
   intl: ^0.20.3
   audioplayers: ^6.8.1
